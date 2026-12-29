@@ -2,7 +2,7 @@
 
 Check-list de rota da frota da **KP Transportes Ltda.** App leve para celular Android, que funciona sem internet e envia os dados sozinho quando o sinal volta.
 
-- **Motorista:** abre o link, instala na tela inicial, informa nome e CPF uma vez e faz saída e retorno passo a passo, com fotos.
+- **Motorista:** abre o link, instala na tela inicial, entra com nome e PIN uma vez e faz saída e retorno passo a passo, com fotos.
 - **Escritório:** na tela de entrada, "Sou do escritório". Cada pessoa tem nome e senha próprios, cadastrados pelo Dev no app.
   - **Dev:** tudo, mais o cadastro de pessoas e o registro de acessos.
   - **Administrativo:** vê tudo, valida, reprova e apaga (o check-list vai para a aba "Lixeira").
@@ -16,6 +16,13 @@ Check-list de rota da frota da **KP Transportes Ltda.** App leve para celular An
 - Check-list completo é validado sozinho ("Automático"), com os pontos de atenção anotados (item com problema, entrega que voltou, atraso).
 - Só espera o escritório quando há sinal de erro ou burla (km estranho, preenchimento rápido demais, outro check-list em aberto), avaria nova ou anomalia na carga.
 - Limites no começo da parte "trava e validação automática" de `servidor/Code.gs`.
+
+## Painel (v3)
+- **Por dia:** calendário com os check-lists de cada dia, até 6 meses para trás. Nada é apagado da planilha.
+- **Motoristas:** nome + PIN. Depois do primeiro cadastro o app pede PIN de todos.
+- **Caminhões:** defeitos em aberto e manutenção por km.
+- **Ajustes (Dev):** e-mails do resumo diário das 20h.
+- Ao atualizar o `Code.gs` para esta versão, rode **configurar** de novo (cria as abas e o agendamento).
 
 ## Como funciona
 

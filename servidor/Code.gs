@@ -1,5 +1,5 @@
 /**
- * KP CHECKLIST — servidor (Google Apps Script) — versão 4
+ * KP CHECKLIST — servidor (Google Apps Script) — versão 5
  * Recebe os check-lists do app, grava na planilha e guarda as fotos no Drive.
  *
  * ANTES DE USAR: troque a senha do Dev abaixo, salve e rode a função "configurar".
@@ -9,7 +9,9 @@ const NOME_DEV = "Patrick";
 const SENHA_DEV_INICIAL = "TROQUE-senha-do-Dev";
 const CODIGO_EMPRESA = "KP-7Q4M-2026"; // igual ao CODIGO do arquivo config.js do app
 
-const ABA = "Checklists", ABA_USU = "Usuários", ABA_REG = "Registro de acessos", ABA_LIX = "Lixeira";
+const ABA = "Checklists", ABA_USU = "Usuários", ABA_REG = "Registro de acessos", ABA_LIX = "Lixeira", ABA_MOT = "Motoristas", ABA_MAN = "Manutenção";
+const MOT_COLS = ["ID", "Nome", "Ativo", "Criado em", "Criado por", "Último acesso", "PIN alterado em", "hash", "sal"];
+const MAN_COLS = ["ID", "Placa", "Serviço", "A cada (km)", "Feito no km", "Atualizado em", "Atualizado por"];
 const PERFIS = { dev: "Dev", adm: "Administrativo", dir: "Diretoria" };
 const USU_COLS = ["ID", "Nome", "Perfil", "Ativo", "Criado em", "Criado por", "Último acesso", "Senha alterada em", "hash", "sal"];
 const FUSO = "America/Sao_Paulo";
@@ -77,6 +79,12 @@ function configurar() {
   cab(ABA_REG, ["Data e hora", "Nome", "Perfil", "Ação", "Detalhe"], "#5b6370").getRange("A:A").setNumberFormat("dd/mm/yyyy hh:mm:ss");
   const lix = cab(ABA_LIX, COLS.concat(["Apagado por", "Apagado em", "Motivo"]), "#e6261f");
   lix.hideColumns(c("dados_saida"), 2);
+  const mot = cab(ABA_MOT, MOT_COLS, "#111418");
+  mot.hideColumns(8, 2); mot.getRange(2, 1, mot.getMaxRows() - 1, 1).setNumberFormat("@");
+  const man = cab(ABA_MAN, MAN_COLS, "#5b6370"); man.getRange(2, 1, man.getMaxRows() - 1, 2).setNumberFormat("@");
+  // resumo diário por e-mail, às 20h (só envia se o Dev cadastrar um e-mail em "Ajustes")
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === "resumoDiario") ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("resumoDiario").timeBased().atHour(20).everyDays(1).inTimezone(FUSO).create();
   if (!lerUsuarios().some(u => u.perfil === "dev")) {
     if (/^TROQUE/.test(SENHA_DEV_INICIAL) || SENHA_DEV_INICIAL.length < 6) throw new Error("Troque a SENHA_DEV_INICIAL (linha 8) por uma senha de pelo menos 6 caracteres, salve e rode de novo.");
     novoUsuario(NOME_DEV, "dev", SENHA_DEV_INICIAL, "configuração");
@@ -97,6 +105,14 @@ function doPost(e) {
       case "situacao":
         if (q.codigo !== CODIGO_EMPRESA) return json({ ok: false, erro: "codigo" });
         return json(situacao(q));
+      case "mot_login":
+        if (q.codigo !== CODIGO_EMPRESA) return json({ ok: false, erro: "codigo" });
+        return json(motLogin(q));
+      case "motoristas": return json(motoristas(q));
+      case "motorista_salvar": return json(motoristaSalvar(q));
+      case "caminhoes": return json(caminhoes(q));
+      case "manut_salvar": return json(manutSalvar(q));
+      case "ajustes": return json(ajustes(q));
       case "login": return json(login(q));
       case "listar": return json(listar(q));
       case "foto": return json(foto(q));
@@ -200,7 +216,10 @@ function linhaAbertaDoMotorista(sh, nome) {
 }
 // o app pergunta: este motorista ou esta placa tem saída sem retorno? e quais destes ids já foram fechados?
 function situacao(q) {
-  const sh = aba(), r = { ok: true, motorista: null, placa: null, fechados: [] };
+  const sh = aba(), mv = motoristaDoToken(q.tokenMot);
+  const r = { ok: true, motorista: null, placa: null, ultimoKm: null, fechados: [], pinAtivo: temMotoristas(), pinOk: !!mv };
+  if (mv && q.nome) q.nome = mv.nome;
+  if (q.placa) r.ultimoKm = ultimoKm(sh, placaOk(q.placa));
   let n = q.nome ? linhaAbertaDoMotorista(sh, q.nome) : 0; if (n) r.motorista = resumoAberta(sh, n);
   n = q.placa ? linhaAbertaDaPlaca(sh, placaOk(q.placa)) : 0; if (n) r.placa = resumoAberta(sh, n);
   (Array.isArray(q.ids) ? q.ids : []).slice(0, 20).forEach(id => {
@@ -209,9 +228,32 @@ function situacao(q) {
   });
   return r;
 }
+function ultimoKm(sh, placa) {
+  const n = sh.getLastRow() - 1; if (n < 1) return null;
+  const V = sh.getRange(2, 1, n, c("Km chegada")).getValues();
+  for (let i = n - 1; i >= 0; i--) if (String(V[i][c("Placa") - 1]) === placa) {
+    const k = V[i][c("Km chegada") - 1] || V[i][c("Km saída") - 1]; if (k !== "" && !isNaN(Number(k))) return Number(k);
+  }
+  return null;
+}
+// sinais de burla que valem para saída e retorno
+function sinais(r, fase) {
+  const p = [];
+  if (r.semPin) p.push(fase + " enviada sem o PIN do motorista");
+  if (Number(r.fotosAntigas) > 0) p.push(fase + ": " + Number(r.fotosAntigas) + " foto(s) não foram tiradas na hora");
+  const s = segundosEntre(new Date().toISOString(), r.enviadoEm);
+  if (s !== null && s > 600) p.push(fase + ": relógio do celular adiantado");
+  return p;
+}
+function distanciaKm(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return null;
+  const g = Math.PI / 180, x = Math.sin((b[0] - a[0]) * g / 2), y = Math.sin((b[1] - a[1]) * g / 2);
+  const d = 12742 * Math.asin(Math.sqrt(x * x + Math.cos(a[0] * g) * Math.cos(b[0] * g) * y * y));
+  return isNaN(d) ? null : d;
+}
 function segundosEntre(a, b) { const x = Date.parse(a), y = Date.parse(b); return isNaN(x) || isNaN(y) ? null : (y - x) / 1000; }
 function avisosDaSaida(sh, r) {
-  const out = [], n = sh.getLastRow() - 1, nome = norm(r.motorista && r.motorista.nome);
+  const out = sinais(r, "Saída"), n = sh.getLastRow() - 1, nome = norm(r.motorista && r.motorista.nome);
   if (n > 0) {
     const V = sh.getRange(2, 1, n, c("Km chegada")).getValues();
     let kmAnt = null, mesmoDia = false, abM = "", abP = false;
@@ -235,7 +277,7 @@ function avisosDaSaida(sh, r) {
 }
 // conferir = segura a validação (sinal de burla, avaria nova ou anomalia); atencao = valida sozinho, mas mostra no painel
 function pendencias(saida, r, kmS, motoristaSaida) {
-  const p = (saida.avisos || []).slice(), at = [], nok = Object.keys(saida.itensNok || {}), av = r.avarias || [];
+  const p = (saida.avisos || []).concat(sinais(r, "Retorno").map(x => x.replace("enviada", "enviado"))), at = [], nok = Object.keys(saida.itensNok || {}), av = r.avarias || [];
   const ehAn = a => a.tipo === "anomalia" || /^ANOMALIA NA CARGA:/.test(String(a.desc || ""));
   if (nok.length) at.push("Item com problema na saída: " + nok.join(", "));
   if ((saida.avariasIds || []).length) at.push("Avaria na saída");
@@ -256,6 +298,8 @@ function pendencias(saida, r, kmS, motoristaSaida) {
   if (min !== null && min < MINUTOS_MINIMO_ROTA * 60) p.push("Retorno aberto só " + Math.max(0, Math.round(min / 60)) + " min depois da saída");
   const s = segundosEntre(r.criadoEm, r.enviadoEm);
   if (s !== null && s >= 0 && s < SEGUNDOS_MINIMO_PREENCHER) p.push("Retorno preenchido em só " + Math.round(s) + " segundos");
+  const dist = distanciaKm(saida.gps, r.gps);
+  if (dist !== null && dist > 3) at.push("Retorno fechado a " + Math.round(dist) + " km do local da saída");
   return { conferir: p, atencao: at };
 }
 
@@ -263,6 +307,9 @@ function pendencias(saida, r, kmS, motoristaSaida) {
 function receber(r) {
   if (!r || !r.id || (r.tipo !== "saida" && r.tipo !== "retorno")) return { ok: false, erro: "registro" };
   r.placa = placaOk(r.placa);
+  const mv = motoristaDoToken(r.tokenMot);
+  if (mv) r.motorista = { nome: mv.nome };
+  r.semPin = !mv && temMotoristas();
   const sh = aba();
   if (r.tipo === "saida") {
     if (linhaDoId(sh, r.id)) return { ok: true, repetido: true };
@@ -306,7 +353,7 @@ function receber(r) {
   const dv = r.divergencia || {};
   const dados = { km: r.km, clientesRet: r.clientesRet, pesoRet: r.pesoRet, divergencia: { houve: !!dv.houve, desc: limpo(dv.desc, 1000) }, obs: r.obs,
     frio: fr ? { temp: fr.temp, aparelho: fr.aparelho, exigMin: fr.exigMin, exigMax: fr.exigMax, fora: fora(fr.temp, fr) } : null,
-    fotosIds: f.ids, avariasIds: f.av, assinaturaId: f.ass, motorista: r.motorista, criadoEm: r.criadoEm, anomalia: !!r.anomalia };
+    fotosIds: f.ids, avariasIds: f.av, assinaturaId: f.ass, motorista: r.motorista, criadoEm: r.criadoEm, anomalia: !!r.anomalia, gps: r.gps };
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     if (!n) n = linhaDoId(sh, r.id) || linhaAbertaDaPlaca(sh, r.placa);
@@ -458,6 +505,146 @@ function registro(q) {
   if (n < 1) return { ok: true, linhas: [] };
   const k = Math.min(n, 400), V = sh.getRange(sh.getLastRow() - k + 1, 1, k, 5).getValues().reverse();
   return { ok: true, linhas: V.map(v => [v[0] instanceof Date ? Utilities.formatDate(v[0], FUSO, "dd/MM/yyyy HH:mm") : String(v[0]), String(v[1]), String(v[2]), String(v[3]), String(v[4])]) };
+}
+
+/* ---------- motoristas (nome + PIN) ---------- */
+function lerMotoristas() {
+  const sh = ss_().getSheetByName(ABA_MOT), n = sh ? sh.getLastRow() - 1 : 0; if (n < 1) return [];
+  return sh.getRange(2, 1, n, MOT_COLS.length).getValues().map((v, i) => ({ linha: i + 2, id: String(v[0]), nome: String(v[1]), ativo: v[2] === "Sim",
+    ultimo: v[5], pinEm: v[6] instanceof Date ? v[6].getTime() : 0, hash: String(v[7]), sal: String(v[8]) })).filter(m => m.id);
+}
+function temMotoristas() { return lerMotoristas().some(m => m.ativo); }
+function motoristaDoToken(t) {
+  const p = String(t || "").split(".");
+  if (p.length !== 2 || hmac(p[0]) !== p[1]) return null;
+  let o; try { o = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(p[0])).getDataAsString()); } catch (e) { return null; }
+  if (!o.m) return null;
+  const m = lerMotoristas().find(x => x.id === o.m);
+  return m && m.ativo && (o.t || 0) >= m.pinEm ? m : null;
+}
+function motLogin(q) {
+  const L = lerMotoristas(), nome = norm(q.nome), pin = String(q.pin || "");
+  if (!L.some(m => m.ativo)) return { ok: true, semCadastro: true };
+  if (!pin) return { ok: false, erro: "pin" };
+  const cache = CacheService.getScriptCache(), k = "pin_" + nome.slice(0, 60).replace(/[^a-z0-9]/g, "_"), erros = Number(cache.get(k) || 0);
+  if (erros >= 5) return { ok: false, erro: "Muitas tentativas. Espere 15 minutos ou peça um PIN novo ao escritório." };
+  const m = L.find(x => norm(x.nome) === nome);
+  if (!m || !m.ativo || hashSenha(pin, m.sal) !== m.hash) {
+    cache.put(k, String(erros + 1), 900); registrar(String(q.nome || "").slice(0, 60), "Motorista", "PIN recusado", "");
+    return { ok: false, erro: "Nome ou PIN incorreto. Confira com o escritório." };
+  }
+  cache.remove(k);
+  ss_().getSheetByName(ABA_MOT).getRange(m.linha, 6).setValue(new Date());
+  registrar(m.nome, "Motorista", "Entrou no app", "");
+  return { ok: true, id: m.id, nome: m.nome, token: assinarToken({ m: m.id, t: Date.now() }) };
+}
+function soAdm(q) { const u = verificar(q.token); if (u.p !== "adm" && u.p !== "dev") throw new Error("Só o Administrativo e o Dev podem fazer isso"); return u; }
+function motoristas(q) {
+  soAdm(q);
+  return { ok: true, motoristas: lerMotoristas().map(m => ({ id: m.id, nome: m.nome, ativo: m.ativo, ultimo: m.ultimo instanceof Date ? Utilities.formatDate(m.ultimo, FUSO, "dd/MM/yyyy HH:mm") : "" })) };
+}
+function motoristaSalvar(q) {
+  const u = soAdm(q), nome = String(q.nome || "").trim().replace(/\s+/g, " "), pin = String(q.pin || "");
+  if ((!q.id || q.pin !== undefined) && !/^\d{4,8}$/.test(pin)) return { ok: false, erro: "O PIN precisa ter de 4 a 8 números" };
+  if (/^(\d)\1+$/.test(pin) || pin === "1234") return { ok: false, erro: "PIN fácil demais. Escolha outro." };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const L = lerMotoristas(), sh = ss_().getSheetByName(ABA_MOT);
+    if (!q.id) {
+      if (nome.length < 2) return { ok: false, erro: "Escreva o nome do motorista" };
+      if (L.some(x => norm(x.nome) === norm(nome))) return { ok: false, erro: "Já existe motorista com esse nome. Use nome e sobrenome." };
+      const sal = Utilities.getUuid(), agora = new Date();
+      sh.appendRow(["'" + Utilities.getUuid().slice(0, 8), txt(nome, 60), "Sim", agora, txt(u.n, 60), "", agora, hashSenha(pin, sal), sal]);
+      registrar(u.n, PERFIS[u.p], "Cadastrou motorista", nome); return { ok: true };
+    }
+    const m = L.find(x => x.id === q.id); if (!m) return { ok: false, erro: "Motorista não encontrado" };
+    if (q.ativo !== undefined) { sh.getRange(m.linha, 3).setValue(q.ativo ? "Sim" : "Não"); registrar(u.n, PERFIS[u.p], q.ativo ? "Reativou motorista" : "Desativou motorista", m.nome); }
+    if (q.pin !== undefined) {
+      const sal = Utilities.getUuid(); sh.getRange(m.linha, 7).setValue(new Date()); sh.getRange(m.linha, 8, 1, 2).setValues([[hashSenha(pin, sal), sal]]);
+      registrar(u.n, PERFIS[u.p], "Trocou PIN do motorista", m.nome);
+    }
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- caminhões: defeitos em aberto e manutenção por km ---------- */
+const CRITICOS = ["Fluido de freio", "Cinto de segurança", "Extintor", "Faróis", "Lanterna", "Setas e pisca-alerta"];
+function lerManutencao() {
+  const sh = ss_().getSheetByName(ABA_MAN), n = sh ? sh.getLastRow() - 1 : 0; if (n < 1) return [];
+  return sh.getRange(2, 1, n, MAN_COLS.length).getValues().map((v, i) => ({ linha: i + 2, id: String(v[0]), placa: String(v[1]), servico: String(v[2]), cada: Number(v[3]), feito: Number(v[4]) })).filter(m => m.id);
+}
+function resumoCaminhoes() {
+  const sh = aba(), n = sh.getLastRow() - 1, P = {}, man = lerManutencao();
+  const novo = pl => P[pl] || (P[pl] = { placa: pl, km: null, data: "", motorista: "", emRota: false, viagens: 0, defeitos: [], _fim: {}, _primeira: false, manut: [] });
+  const V = n > 0 ? sh.getRange(2, 1, n, COLS.length).getValues() : [];
+  for (let i = V.length - 1; i >= 0; i--) {
+    const g = k => V[i][c(k) - 1], pl = String(g("Placa")); if (!g("ID") || !pl) continue;
+    const x = novo(pl); x.viagens++;
+    if (x.km === null) { const k = g("Km chegada") || g("Km saída"); if (k !== "") x.km = Number(k); }
+    if (!x.data) { x.data = iso(g("Data saída")) || iso(g("Data retorno")); x.motorista = String(g("Motorista")); }
+    if (g("Situação") === "Em rota") x.emRota = true;
+    let s = null; try { s = g("dados_saida") ? JSON.parse(g("dados_saida")) : null; } catch (e) { } if (!s) continue;
+    const nok = s.itensNok || {}, dia = iso(g("Data saída"));
+    if (!x._primeira) { x._primeira = true; x.defeitos = Object.keys(nok).map(k => ({ item: k, desc: limpo(nok[k], 200), vezes: 1, desde: dia, critico: CRITICOS.indexOf(k) >= 0 })); }
+    else x.defeitos.forEach(d => { if (x._fim[d.item]) return; if (d.item in nok) { d.vezes++; d.desde = dia; } else x._fim[d.item] = true; });
+  }
+  man.forEach(m => { const x = novo(m.placa); x.manut.push({ id: m.id, servico: m.servico, cada: m.cada, feito: m.feito, falta: x.km === null ? null : m.feito + m.cada - x.km }); });
+  return Object.keys(P).sort().map(k => { const x = P[k]; delete x._fim; delete x._primeira; x.defeitos.sort((a, b) => (b.critico - a.critico) || (b.vezes - a.vezes)); return x; });
+}
+function caminhoes(q) { verificar(q.token); return { ok: true, caminhoes: resumoCaminhoes() }; }
+function manutSalvar(q) {
+  const u = soAdm(q), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = ss_().getSheetByName(ABA_MAN);
+    if (q.id) {
+      const m = lerManutencao().find(x => x.id === q.id); if (!m) return { ok: false, erro: "Serviço não encontrado" };
+      if (q.apagar) { sh.deleteRow(m.linha); registrar(u.n, PERFIS[u.p], "Apagou manutenção", m.placa + " · " + m.servico); return { ok: true }; }
+      const km = Number(q.feito); if (!(km >= 0) || q.feito === "" || q.feito == null) return { ok: false, erro: "Informe o km em que foi feito" };
+      sh.getRange(m.linha, 5, 1, 3).setValues([[km, new Date(), txt(u.n, 60)]]);
+      registrar(u.n, PERFIS[u.p], "Registrou manutenção", m.placa + " · " + m.servico + " · km " + km); return { ok: true };
+    }
+    const placa = placaOk(q.placa), serv = String(q.servico || "").trim(), cada = Number(q.cada), feito = Number(q.feito);
+    if (placa.length < 7) return { ok: false, erro: "Placa incompleta" };
+    if (serv.length < 2) return { ok: false, erro: "Escreva o serviço" };
+    if (!(cada > 0) || !(feito >= 0) || q.feito === "" || q.feito == null) return { ok: false, erro: "Informe de quantos em quantos km e em que km foi feito" };
+    sh.appendRow(["'" + Utilities.getUuid().slice(0, 8), placa, txt(serv, 60), cada, feito, new Date(), txt(u.n, 60)]);
+    registrar(u.n, PERFIS[u.p], "Cadastrou manutenção", placa + " · " + serv); return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- resumo diário por e-mail ---------- */
+function ajustes(q) {
+  const u = verificar(q.token); if (u.p !== "dev") return { ok: false, erro: "Só o Dev muda os ajustes" };
+  if (q.emails !== undefined) {
+    const L = String(q.emails).split(/[,;\s]+/).filter(Boolean);
+    if (L.length > 5) return { ok: false, erro: "No máximo 5 e-mails" };
+    const ruim = L.find(e => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)); if (ruim) return { ok: false, erro: "E-mail inválido: " + limpo(ruim, 60) };
+    props().setProperty("EMAILS", L.join(",")); registrar(u.n, PERFIS[u.p], "Mudou os e-mails do resumo", L.join(", ") || "nenhum");
+  }
+  if (q.testar) { if (!props().getProperty("EMAILS")) return { ok: false, erro: "Salve um e-mail primeiro" }; enviarResumo(); }
+  return { ok: true, emails: props().getProperty("EMAILS") || "" };
+}
+function resumoDiario() { if (props().getProperty("EMAILS")) enviarResumo(); }
+function textoResumo() {
+  const sh = aba(), n = sh.getLastRow() - 1, hj = iso(new Date()), V = n > 0 ? sh.getRange(2, 1, n, COLS.length).getValues() : [];
+  const ab = [], conf = []; let saidas = 0, fechados = 0;
+  V.forEach(v => {
+    const g = k => v[c(k) - 1], ds = iso(g("Data saída")), id = g("Placa") + " · " + g("Motorista") + " · " + (ds || iso(g("Data retorno"))).split("-").reverse().join("/");
+    if (ds === hj) saidas++; if (iso(g("Data retorno")) === hj) fechados++;
+    if (g("Situação") === "Em rota") ab.push(id + (ds < hj ? "  << ATRASADO" : ""));
+    if (g("Situação") === "Aguardando validação" || g("Situação") === "Retorno sem saída") { let p = []; try { p = JSON.parse(g("dados_retorno") || "{}").pendencias || []; } catch (e) { } conf.push(id + (p.length ? "\n    " + p.join("; ") : "")); }
+  });
+  const cam = resumoCaminhoes(), cr = [], mn = [];
+  cam.forEach(x => {
+    x.defeitos.filter(d => d.critico).forEach(d => cr.push(x.placa + " · " + d.item + (d.desc ? ": " + d.desc : "") + " (" + d.vezes + "x seguidas, desde " + d.desde.split("-").reverse().join("/") + ")"));
+    x.manut.filter(m => m.falta !== null && m.falta <= 1000).forEach(m => mn.push(x.placa + " · " + m.servico + (m.falta < 0 ? ": VENCIDA há " + -m.falta + " km" : ": faltam " + m.falta + " km")));
+  });
+  const bloco = (t, L) => t + " (" + L.length + ")\n" + (L.length ? L.map(x => "  - " + x).join("\n") : "  nenhum") + "\n\n";
+  return "KP CHECKLIST - resumo de " + hj.split("-").reverse().join("/") + "\n\nSaídas hoje: " + saidas + "\nRetornos hoje: " + fechados + "\n\n" +
+    bloco("SEM RETORNO", ab) + bloco("PARA CONFERIR", conf) + bloco("DEFEITOS DE SEGURANÇA EM ABERTO", cr) + bloco("MANUTENÇÃO PERTO OU VENCIDA", mn);
+}
+function enviarResumo() {
+  MailApp.sendEmail({ to: props().getProperty("EMAILS"), subject: "KP Checklist: resumo de " + Utilities.formatDate(new Date(), FUSO, "dd/MM/yyyy"), body: textoResumo(), name: "KP Checklist" });
 }
 
 /* ---------- check-lists (escritório) ---------- */
