@@ -13,7 +13,8 @@ Check-list de rota da frota da **KP Transportes Ltda.** App leve para celular An
 ## Trava e validação automática
 - O motorista só abre saída nova depois de completar o retorno anterior. Com internet, o app também procura no servidor pelo nome.
 - Se a placa ainda estiver aberta com outro motorista, o app avisa e o escritório vê.
-- Check-list sem pendência é validado sozinho ("Automático"). Com pendência, fica "Aguardando validação" com o motivo.
+- Check-list completo é validado sozinho ("Automático"), com os pontos de atenção anotados (item com problema, entrega que voltou, atraso).
+- Só espera o escritório quando há sinal de erro ou burla (km estranho, preenchimento rápido demais, outro check-list em aberto), avaria nova ou anomalia na carga.
 - Limites no começo da parte "trava e validação automática" de `servidor/Code.gs`.
 
 ## Como funciona

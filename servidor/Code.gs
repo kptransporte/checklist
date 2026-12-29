@@ -233,20 +233,20 @@ function avisosDaSaida(sh, r) {
   if (s !== null && s >= 0 && s < SEGUNDOS_MINIMO_PREENCHER) out.push("Saída preenchida em só " + Math.round(s) + " segundos");
   return out;
 }
-// lista o que o escritório precisa conferir; vazia = pode validar sozinho
+// conferir = segura a validação (sinal de burla, avaria nova ou anomalia); atencao = valida sozinho, mas mostra no painel
 function pendencias(saida, r, kmS, motoristaSaida) {
-  const p = (saida.avisos || []).slice(), nok = Object.keys(saida.itensNok || {}), av = r.avarias || [];
+  const p = (saida.avisos || []).slice(), at = [], nok = Object.keys(saida.itensNok || {}), av = r.avarias || [];
   const ehAn = a => a.tipo === "anomalia" || /^ANOMALIA NA CARGA:/.test(String(a.desc || ""));
-  if (nok.length) p.push("Item com problema na saída: " + nok.join(", "));
-  if ((saida.avariasIds || []).length) p.push("Avaria na saída");
-  if (saida.frio && saida.frio.aparelho === "nok") p.push("Aparelho de frio com problema na saída");
+  if (nok.length) at.push("Item com problema na saída: " + nok.join(", "));
+  if ((saida.avariasIds || []).length) at.push("Avaria na saída");
+  if (saida.frio && saida.frio.aparelho === "nok") at.push("Aparelho de frio com problema na saída");
   if (av.some(a => !ehAn(a))) p.push("Avaria no retorno");
   if (av.some(ehAn)) p.push("Anomalia na carga");
   if (r.frio && r.frio.aparelho === "nok") p.push("Aparelho de frio com problema no retorno");
   if ((saida.frio && saida.frio.fora) || (r.frio && fora(r.frio.temp, r.frio))) p.push("Temperatura fora da faixa");
-  if (r.divergencia && r.divergencia.houve) p.push("Divergência na rota");
-  if (Number(r.clientesRet) > 0) p.push("Voltaram " + r.clientesRet + " entrega(s)");
-  else if (Number(String(r.pesoRet || "0").replace(",", ".")) > 0) p.push("Voltou peso (" + r.pesoRet + " kg)");
+  if (r.divergencia && r.divergencia.houve) at.push("Divergência: " + limpo(r.divergencia.desc, 200));
+  if (Number(r.clientesRet) > 0) at.push("Voltaram " + r.clientesRet + " entrega(s)");
+  else if (Number(String(r.pesoRet || "0").replace(",", ".")) > 0) at.push("Voltou peso (" + r.pesoRet + " kg)");
   if (r.km == null || !kmS) p.push("Sem km para conferir");
   else if (r.km < kmS) p.push("Km da chegada menor que o da saída");
   else if (r.km === kmS) p.push("Caminhão não rodou nenhum km");
@@ -256,7 +256,7 @@ function pendencias(saida, r, kmS, motoristaSaida) {
   if (min !== null && min < MINUTOS_MINIMO_ROTA * 60) p.push("Retorno aberto só " + Math.max(0, Math.round(min / 60)) + " min depois da saída");
   const s = segundosEntre(r.criadoEm, r.enviadoEm);
   if (s !== null && s >= 0 && s < SEGUNDOS_MINIMO_PREENCHER) p.push("Retorno preenchido em só " + Math.round(s) + " segundos");
-  return p;
+  return { conferir: p, atencao: at };
 }
 
 /* ---------- receber check-list ---------- */
@@ -321,7 +321,8 @@ function receber(r) {
     } else sh.getRange(n, c("Situação")).setValue("Aguardando validação");
     const kmS = Number(sh.getRange(n, c("Km saída")).getValue());
     if (!semSaida) { try { saida = JSON.parse(sh.getRange(n, c("dados_saida")).getValue() || "{}"); } catch (e) { } }
-    dados.pendencias = semSaida ? ["Retorno sem check-list de saída"] : pendencias(saida, r, kmS, sh.getRange(n, c("Motorista")).getValue());
+    const pd = semSaida ? { conferir: ["Retorno sem check-list de saída"], atencao: [] } : pendencias(saida, r, kmS, sh.getRange(n, c("Motorista")).getValue());
+    dados.pendencias = pd.conferir; dados.atencao = pd.atencao;
     const vals = {
       "Data retorno": dataDe(r.data), "Hora retorno": "'" + String(r.hora || "").slice(0, 5), "Km chegada": numero(r.km),
       "Km rodado": (r.km != null && kmS && r.km >= kmS) ? r.km - kmS : "", "Entregas que voltaram": numero(r.clientesRet), "Peso que voltou": txt(r.pesoRet, 20),
@@ -331,7 +332,7 @@ function receber(r) {
       "Anomalias na carga": txt(f.av.filter(a => a.tipo).map((a, i) => (i + 1) + ". " + a.desc.replace(/^ANOMALIA NA CARGA:\s*/, "")).join("; "), 2000), "Obs. retorno": txt(r.obs, 2000),
       "dados_retorno": JSON.stringify(dados)
     };
-    if (VALIDAR_SOZINHO && !dados.pendencias.length) Object.assign(vals, { "Situação": "Validado", "Validado por": "Automático", "Validado em": new Date(), "Comentário validação": "Sem pendências" });
+    if (VALIDAR_SOZINHO && !dados.pendencias.length) Object.assign(vals, { "Situação": "Validado", "Validado por": "Automático", "Validado em": new Date(), "Comentário validação": pd.atencao.length ? txt("Com observações: " + pd.atencao.join("; "), 1000) : "Sem pendências" });
     Object.keys(vals).forEach(k => sh.getRange(n, c(k)).setValue(vals[k]));
   } finally { lock.releaseLock(); }
   return { ok: true };
