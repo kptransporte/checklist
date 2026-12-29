@@ -130,6 +130,18 @@ details{margin-top:14px}summary{font-weight:700;color:#ff6a62;min-height:44px;di
 .tag{display:inline-block;font-size:13px;font-weight:800;padding:4px 10px;border-radius:99px;white-space:nowrap}
 .t-rota{background:var(--amar);color:#111}.t-aguard{background:#25325a;color:#b9ccff}.t-val{background:var(--verde);color:#04170e}.t-rep{background:var(--verm);color:#fff}.t-sem{background:var(--linha)}
 .t-dev{background:var(--azul);color:#fff}.t-adm{background:#25325a;color:#b9ccff}.t-dir{background:#4a3a0a;color:#ffd27a}.t-off{background:var(--linha);color:var(--mut)}
+.cal{background:var(--card);border:1px solid var(--linha);border-radius:16px;padding:12px;max-width:560px}
+.cal-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.cal-topo b{font-size:19px}.cal-topo b::first-letter{text-transform:uppercase}.cal-topo b{display:inline-block}.cal-topo button{min-height:44px;min-width:48px;padding:0 12px}
+.cal-g{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal-g span{text-align:center;font-size:13px;color:var(--mut);padding:4px 0}
+.cal-g button{min-height:50px;padding:2px;font-size:16px;font-weight:600;background:transparent;border:1px solid transparent;border-radius:10px;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15}
+.cal-g button small{font-size:12px;font-weight:800;color:inherit}
+.cal-g button.tem{background:var(--card2);color:var(--tinta);border-color:var(--linha)}
+.cal-g button.pend{border-color:var(--amar)}
+.cal-g button.on{background:var(--azul);border-color:var(--azul);color:#fff}
+.cal-g button:disabled{opacity:.35}
+.dia-topo{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}
 .det{display:grid;grid-template-columns:1fr;gap:12px}
 .galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:12px}
 .galeria figure{margin:0;background:var(--card2);border:1px solid var(--linha);border-radius:12px;overflow:hidden}
@@ -493,7 +505,7 @@ document.addEventListener("click",async e=>{
 /* ================= escritório (Dev, Administrativo, Diretoria) ================= */
 const PAPEL={dev:"Dev",adm:"Administrativo",dir:"Diretoria"};
 const pode={validar:()=>adm&&(adm.papel==="adm"||adm.papel==="dev"),apagar:()=>adm&&(adm.papel==="adm"||adm.papel==="dev"),dev:()=>adm&&adm.papel==="dev"};
-let admAba="lista",admUsu=null,admReg=null,confApagar=false,admTimer=null;
+let admAba="dia",admUsu=null,admReg=null,confApagar=false,admTimer=null;
 async function api(acao,dados){
  if(!C.API_URL)throw new Error("O app ainda não foi ligado à planilha.");
  let r;try{r=await fetch(C.API_URL,{method:"POST",body:JSON.stringify(Object.assign({acao,token:adm&&adm.token},dados||{}))})}catch(e){throw new Error("Sem internet. Tente de novo.")}
@@ -509,26 +521,26 @@ function telaAdm(){
   $("#app").innerHTML='<div style="max-width:460px;margin:0 auto"><div class="card" style="text-align:center"><img src="logo.jpg" alt="KP Transportes" style="width:110px;height:110px;border-radius:50%;box-shadow:0 0 0 3px var(--azul),0 10px 30px rgba(225,6,0,.4);margin-bottom:8px"><h1>Escritório</h1><p class="mut">Administrativo, Diretoria e Dev. Use o nome e a senha que o Dev cadastrou para você.</p></div><label for="a-nome">Seu nome</label><input id="a-nome" value="'+esc(LS.get("kp-adm-nome",""))+'" autocomplete="username" placeholder="Seu nome"><label for="a-senha">Senha</label><input id="a-senha" type="password" autocomplete="current-password"><button class="grande" data-x="entrar">Entrar</button><p style="text-align:center"><button class="link" data-x="app">← Voltar ao app do motorista</button></p></div>';
   return;
  }
- const abas=[["lista","Check-lists"]];if(pode.dev())abas.push(["usuarios","Usuários"],["registro","Registro de acessos"]);abas.push(["senha","Minha senha"]);
+ const abas=[["dia","Por dia"],["lista","Todos"]];if(pode.dev())abas.push(["usuarios","Usuários"],["registro","Registro de acessos"]);abas.push(["senha","Minha senha"]);
  let h='<div class="topo"><div class="heroi"><div class="avatar">'+esc(iniciais(adm.nome))+'</div><div><b style="font-size:20px">'+esc(adm.nome)+'</b><br><span class="tag t-'+esc(adm.papel)+'">'+PAPEL[adm.papel]+'</span></div></div><div style="display:flex;gap:8px"><button class="link" data-x="app">App do motorista</button><button data-x="sair">Sair</button></div></div>';
  if(tela==="adm-det")h+='';else h+='<div class="abas">'+abas.map(a=>'<button class="'+(admAba===a[0]?"on":"")+'" data-x="aba" data-v="'+a[0]+'">'+a[1]+'</button>').join('')+'</div>';
  h+='<div id="adm-corpo"></div>';
  $("#app").innerHTML=h;
  if(tela==="adm-det")return admDetalhe();
- ({lista:admLista,usuarios:admUsuarios,registro:admRegistro,senha:admSenha})[admAba]();
+ ({dia:admDia,lista:admLista,usuarios:admUsuarios,registro:admRegistro,senha:admSenha})[admAba]();
 }
 const corpo=()=>$("#adm-corpo");
 async function admEntrar(b){
  const nome=$("#a-nome").value.trim(),senha=$("#a-senha").value;
  if(!nome||!senha){toast("Preencha nome e senha");return}
  b.disabled=true;b.textContent="Entrando…";
- try{const j=await api("login",{nome,senha,aparelho:(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||""});adm={token:j.token,papel:j.papel,nome:j.nome};LS.set("kp-adm",adm);LS.set("kp-adm-nome",j.nome);LS.set("kp-modo","escritorio");tela="adm";admAba="lista";admDados=null;render()}
+ try{const j=await api("login",{nome,senha,aparelho:(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||""});adm={token:j.token,papel:j.papel,nome:j.nome};LS.set("kp-adm",adm);LS.set("kp-adm-nome",j.nome);LS.set("kp-modo","escritorio");tela="adm";admAba="dia";admDados=null;render()}
  catch(e){toast(e.message);b.disabled=false;b.textContent="Entrar"}
 }
 async function admCarregar(silencioso){
  const de=filtroAdm.de||(()=>{const d=new Date(Date.now()-30*864e5);return d.getFullYear()+"-"+p2(d.getMonth()+1)+"-"+p2(d.getDate())})();
  if(!silencioso&&corpo())corpo().innerHTML='<p class="mut">Carregando check-lists…</p>';
- try{const d=await api("listar",{de,ate:filtroAdm.ate||""});d._de=de;admDados=d}catch(e){if(!silencioso&&corpo())corpo().innerHTML='<div class="status erro">'+esc(e.message)+'</div><button class="grande" data-x="atualizar">Tentar de novo</button>';return}
+ try{const d=await api("listar",{de,ate:filtroAdm.ate||""});if(admAba!=="lista"||tela==="adm-det")return;d._de=de;admDados=d}catch(e){if(!silencioso&&corpo())corpo().innerHTML='<div class="status erro">'+esc(e.message)+'</div><button class="grande" data-x="atualizar">Tentar de novo</button>';return}
  if(tela==="adm"&&admAba==="lista")admLista();
 }
 const situ=l=>({"Em rota":"t-rota","Aguardando validação":"t-aguard","Validado":"t-val","Reprovado":"t-rep"})[l.situacao]||"t-sem";
@@ -536,10 +548,10 @@ const pendDe=l=>(l.retorno&&l.retorno.pendencias)||(l.saida&&l.saida.avisos)||[]
 const atenDe=l=>(l.retorno&&l.retorno.atencao)||[];
 const atrasado=l=>l.situacao==="Em rota"&&l.dataSaida&&l.dataSaida<hoje();
 const temProblema=l=>!!((l.retorno&&l.retorno.divergencia&&l.retorno.divergencia.houve)||(l.saida&&(Object.keys(l.saida.itensNok||{}).length||(l.saida.avariasIds||[]).length||(l.saida.frio&&l.saida.frio.aparelho==="nok")))||(l.retorno&&((l.retorno.avariasIds||[]).length||(l.retorno.frio&&l.retorno.frio.aparelho==="nok"))));
-function admFiltrados(){const q=filtroAdm.q.trim().toLowerCase();return(admDados.linhas||[]).filter(l=>{if(filtroAdm.st==="prob"){if(!temProblema(l))return false}else if(filtroAdm.st&&l.situacao!==filtroAdm.st)return false;if(q&&![l.placa,l.motorista,l.cpf,l.ajudante].join(" ").toLowerCase().includes(q))return false;return true})}
+function admFiltrados(){if(admDados._mes)return doDia(calDia);const q=filtroAdm.q.trim().toLowerCase();return(admDados.linhas||[]).filter(l=>{if(filtroAdm.st==="prob"){if(!temProblema(l))return false}else if(filtroAdm.st&&l.situacao!==filtroAdm.st)return false;if(q&&![l.placa,l.motorista,l.cpf,l.ajudante].join(" ").toLowerCase().includes(q))return false;return true})}
 function admLista(){
  if(!corpo())return;
- if(!admDados){admCarregar();return}
+ if(!admDados||admDados._mes){admDados=null;admCarregar();return}
  clearInterval(admTimer);admTimer=setInterval(()=>{if(tela==="adm"&&admAba==="lista"&&!document.hidden&&document.activeElement.id!=="fa-q")admCarregar(true)},90000);
  const L=admDados.linhas||[],cnt=s=>L.filter(l=>l.situacao===s).length,prob=L.filter(temProblema).length;
  let h='<div class="kpis"><div class="kpi k-rota"><b>'+cnt("Em rota")+'</b><span>Em rota agora</span></div><div class="kpi k-aguard"><b>'+cnt("Aguardando validação")+'</b><span>Aguardando validação</span></div><div class="kpi'+(prob?" k-vm":"")+'"><b>'+prob+'</b><span>Com problema (NOK, avaria, frio, divergência)</span></div><div class="kpi"><b>'+L.length+'</b><span>Check-lists no período</span></div></div>';
@@ -547,9 +559,34 @@ function admLista(){
  h+='<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:8px 0"><button data-x="atualizar" style="min-height:44px">Atualizar</button><button class="verde bx-excel" data-x="excel">'+IC.baixar+'Baixar Excel</button>'+(pode.dev()&&admDados.planilha&&/^https:\/\/docs\.google\.com\//.test(admDados.planilha)?'<a class="link" href="'+esc(admDados.planilha)+'" target="_blank" rel="noopener">Abrir a planilha no Google</a>':'')+'</div><div id="lista-adm" class="grade"></div>';
  corpo().innerHTML=h;$("#fa-st").value=filtroAdm.st;admListaItens();
 }
+const cardAdm=l=>{const pr=temProblema(l);return'<button class="linhaadm'+(pr?" v":"")+'" data-x="abrir" data-id="'+esc(l.id)+'"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>'+esc(l.placa)+'</b><span class="tag '+situ(l)+'">'+esc(l.situacao)+'</span></div><div style="font-weight:700;margin-top:4px">'+esc(l.motorista)+'</div><div class="mut">'+(l.ajudante?"Ajudante: "+esc(l.ajudante)+" · ":"")+esc(br(l.dataSaida))+' '+esc(l.horaSaida||"")+(l.horaRetorno?" → "+esc(l.horaRetorno):"")+(l.kmRodado!==""&&l.kmRodado!=null?" · "+esc(l.kmRodado)+" km":"")+'</div>'+(atrasado(l)?'<div style="color:var(--amar);font-weight:800;margin-top:4px;font-size:15px">Sem retorno desde '+esc(br(l.dataSaida))+'</div>':'')+(l.situacao!=="Validado"&&l.situacao!=="Reprovado"&&pendDe(l).length?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Conferir: '+esc(pendDe(l).join("; "))+'</div>':atenDe(l).length?'<div style="color:var(--amar);font-weight:700;margin-top:4px;font-size:15px">Atenção: '+esc(atenDe(l).join("; "))+'</div>':pr?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Tem problema para conferir</div>':'')+'</button>'};
+/* ---- calendário: escolhe o dia e vê os check-lists dele (até 6 meses para trás) ---- */
+const MESES_ATRAS=6,diaDe=l=>l.dataSaida||l.dataRetorno||"";
+let calDia=hoje(),calMes=hoje().slice(0,7);
+const somaMes=(m,n)=>{const[a,b]=m.split("-").map(Number),d=new Date(a,b-1+n,1);return d.getFullYear()+"-"+p2(d.getMonth()+1)};
+const calMin=()=>somaMes(hoje().slice(0,7),-MESES_ATRAS);
+const doDia=d=>(admDados&&admDados.linhas||[]).filter(l=>diaDe(l)===d).sort((a,b)=>String(a.horaSaida||a.horaRetorno).localeCompare(String(b.horaSaida||b.horaRetorno)));
+async function carregarMes(silencioso){
+ const m=calMes,[a,b]=m.split("-").map(Number);
+ try{const d=await api("listar",{de:m+"-01",ate:m+"-"+p2(new Date(a,b,0).getDate())});if(admAba!=="dia"||tela!=="adm"||m!==calMes)return;d._mes=m;admDados=d;admDia()}
+ catch(e){if(!silencioso&&corpo()&&admAba==="dia"&&m===calMes)corpo().innerHTML='<div class="status erro">'+esc(e.message)+'</div><button class="grande" data-x="cal-atualizar">Tentar de novo</button>'}
+}
+function admDia(){
+ if(!corpo())return;
+ if(!admDados||admDados._mes!==calMes){corpo().innerHTML='<p class="mut">Carregando check-lists…</p>';carregarMes();return}
+ clearInterval(admTimer);admTimer=setInterval(()=>{if(tela==="adm"&&admAba==="dia"&&!document.hidden)carregarMes(true)},90000);
+ const[a,b]=calMes.split("-").map(Number),ini=new Date(a,b-1,1).getDay(),n=new Date(a,b,0).getDate(),hj=hoje(),esp=l=>l.situacao==="Aguardando validação"||l.situacao==="Retorno sem saída"||atrasado(l);
+ let h='<div class="cal"><div class="cal-topo"><button data-x="cal-mes" data-v="-1" aria-label="Mês anterior"'+(calMes<=calMin()?" disabled":"")+'>‹</button><b>'+new Date(a,b-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"})+'</b><button data-x="cal-mes" data-v="1" aria-label="Próximo mês"'+(calMes>=hj.slice(0,7)?" disabled":"")+'>›</button></div><div class="cal-g">'+["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"].map(x=>'<span>'+x+'</span>').join('')+'<i></i>'.repeat(ini);
+ for(let i=1;i<=n;i++){const d=calMes+"-"+p2(i),L=doDia(d);h+='<button data-x="cal-dia" data-v="'+d+'" class="'+(L.length?"tem ":"")+(L.some(esp)?"pend ":"")+(d===calDia?"on":"")+'"'+(d>hj?" disabled":"")+' aria-label="Dia '+i+', '+L.length+' check-list(s)">'+i+(L.length?'<small>'+L.length+'</small>':'')+'</button>'}
+ h+='</div><p class="mut" style="margin:8px 0 0;font-size:14px">O número é a quantidade de check-lists. Borda amarela: tem algo para conferir ou sem retorno.</p></div>';
+ const L=doDia(calDia),dt=calDia.split("-").map(Number);
+ h+='<div class="dia-topo"><div><h1 style="margin:0">'+esc(br(calDia))+'</h1><span class="mut">'+new Date(dt[0],dt[1]-1,dt[2]).toLocaleDateString("pt-BR",{weekday:"long"})+' · '+(L.length?L.length+" check-list"+(L.length>1?"s":""):"nenhum check-list")+'</span></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+(calDia!==hj?'<button data-x="cal-hoje" style="min-height:44px">Hoje</button>':'')+'<button data-x="cal-atualizar" style="min-height:44px">Atualizar</button>'+(L.length?'<button class="verde bx-excel" data-x="excel">'+IC.baixar+'Excel do dia</button>':'')+'</div></div>';
+ h+='<div class="grade">'+(L.length?L.map(cardAdm).join(''):'<p class="mut">Nenhum check-list neste dia.</p>')+'</div>';
+ corpo().innerHTML=h;
+}
 function admListaItens(){
  const L=admFiltrados(),e=$("#lista-adm");if(!e)return;
- e.innerHTML=L.length?L.slice(0,400).map(l=>{const pr=temProblema(l);return'<button class="linhaadm'+(pr?" v":"")+'" data-x="abrir" data-id="'+esc(l.id)+'"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>'+esc(l.placa)+'</b><span class="tag '+situ(l)+'">'+esc(l.situacao)+'</span></div><div style="font-weight:700;margin-top:4px">'+esc(l.motorista)+'</div><div class="mut">'+(l.ajudante?"Ajudante: "+esc(l.ajudante)+" · ":"")+esc(br(l.dataSaida))+' '+esc(l.horaSaida||"")+(l.horaRetorno?" → "+esc(l.horaRetorno):"")+(l.kmRodado!==""&&l.kmRodado!=null?" · "+esc(l.kmRodado)+" km":"")+'</div>'+(atrasado(l)?'<div style="color:var(--amar);font-weight:800;margin-top:4px;font-size:15px">Sem retorno desde '+esc(br(l.dataSaida))+'</div>':'')+(l.situacao!=="Validado"&&l.situacao!=="Reprovado"&&pendDe(l).length?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Conferir: '+esc(pendDe(l).join("; "))+'</div>':atenDe(l).length?'<div style="color:var(--amar);font-weight:700;margin-top:4px;font-size:15px">Atenção: '+esc(atenDe(l).join("; "))+'</div>':pr?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Tem problema para conferir</div>':'')+'</button>'}).join(''):'<p class="mut">Nenhum check-list encontrado.</p>';
+ e.innerHTML=L.length?L.slice(0,400).map(cardAdm).join(''):'<p class="mut">Nenhum check-list encontrado.</p>';
 }
 document.addEventListener("input",e=>{if(e.target.id==="fa-q"){filtroAdm.q=e.target.value;admListaItens()}});
 document.addEventListener("change",e=>{const t=e.target;if(t.id==="fa-st"){filtroAdm.st=t.value;admListaItens()}else if(t.id==="fa-de"||t.id==="fa-ate"){filtroAdm[t.id==="fa-de"?"de":"ate"]=t.value;admDados=null;admCarregar()}else if(t.dataset.perfil){admSalvarUsu({id:t.dataset.perfil,perfil:t.value},t)}});
@@ -620,8 +657,8 @@ async function admExcel(b){
    {nome:"Ocorrências",colunas:[["Data",12],["Placa",11],["Motorista",20],["Ajudante",18],["Momento",10],["Tipo",30],["Descrição",40],["Situação",20]].map(([t,w])=>({t,w})),linhas:oc.map(o=>o.slice(0,7).concat([o[7]==="Reprovado"?NOK(o[7]):o[7]]))},
    {nome:"Por caminhão",colunas:[["Placa",11],["Check-lists",11],["Km rodado no período",14],["Com problema",12],["Último check-list",14]].map(([t,w])=>({t,w})),linhas:Object.keys(cam).sort().map(p=>{const c=cam[p];return[p,c.n,c.km,c.prob?NOK(c.prob):0,dataBr(c.ult.split(" ")[0],c.ult.split(" ")[1])]})}
   ]);
-  const de=filtroAdm.de||admDados._de||"",ate=filtroAdm.ate||hoje();
-  const nome="KP_CHECKLIST_"+(de?br(de).replace(/\//g,"-")+"_a_":"ate_")+br(ate).replace(/\//g,"-")+".xlsx";
+  const de=admDados._mes?calDia:filtroAdm.de||admDados._de||"",ate=admDados._mes?calDia:filtroAdm.ate||hoje();
+  const nome="KP_CHECKLIST_"+(de===ate?"":de?br(de).replace(/\//g,"-")+"_a_":"ate_")+br(ate).replace(/\//g,"-")+".xlsx";
   const a=document.createElement("a"),u=URL.createObjectURL(blob);a.href=u;a.download=nome;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
   toast("Excel baixado: "+L.length+" check-list"+(L.length>1?"s":""));
  }catch(e){toast(e.message||"Não deu para gerar o Excel")}
@@ -676,6 +713,10 @@ document.addEventListener("click",async e=>{
   case"sair":try{await api("sair")}catch(e){}adm=null;LS.set("kp-adm",null);admDados=null;admUsu=null;tela="adm";return render();
   case"aba":admAba=b.dataset.v;tela="adm";if(admAba==="usuarios")admUsu=null;return render();
   case"atualizar":admDados=null;return admCarregar();
+  case"cal-dia":calDia=b.dataset.v;{const y=scrollY;admDia();scrollTo(0,y)}return;
+  case"cal-mes":{const m=somaMes(calMes,+b.dataset.v);if(m<calMin()||m>hoje().slice(0,7))return;calMes=m;calDia=m===hoje().slice(0,7)?hoje():m+"-01";return admDia()}
+  case"cal-hoje":calDia=hoje();calMes=calDia.slice(0,7);return admDia();
+  case"cal-atualizar":admDados=null;return admDia();
   case"excel":return admExcel(b);
   case"abrir":admSel=b.dataset.id;confApagar=false;tela="adm-det";return render();
   case"voltar":admSel=null;confApagar=false;tela="adm";return render();
