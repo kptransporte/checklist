@@ -239,6 +239,11 @@ async function processarFoto(file,legenda){
 const src=b64=>"data:image/jpeg;base64,"+b64;
 
 /* ================= telas do motorista ================= */
+// trava: só abre saída nova depois de completar o retorno de todas as anteriores
+function saidaTravada(){
+ const ab=LS.get("kp-abertas",[]);if(!ab.length)return false;
+ toast("Complete primeiro o retorno da placa "+ab.map(a=>a.placa).join(", "));return true;
+}
 function motorista(){return LS.get("kp-mot",null)}
 function render(){
  window.scrollTo(0,0);
@@ -264,7 +269,8 @@ async function telaInicio(){
  if(!C.API_URL)h+='<div class="status erro">App em configuração. Os check-lists ficam guardados no celular até o administrativo terminar a configuração.</div>';
  if(rasc)h+='<div class="card"><b>Você tem um check-list começado</b><p class="mut">'+(rasc.tipo==="saida"?"Saída":"Retorno")+(rasc.placa?" · "+esc(rasc.placa):"")+'</p><button class="grande" data-a="continuar">Continuar de onde parou</button><button class="link" data-a="descartar">Descartar e começar outro</button></div>';
  abertas.forEach(a=>{h+='<button class="retorno" data-a="retorno" data-id="'+esc(a.id)+'">'+IC.caminhao+'<span style="flex:1"><span>Check-list em aberto · completar retorno</span><b>'+esc(a.placa)+'</b><span>Saiu em '+esc(br(a.data))+' às '+esc(a.hora)+'</span></span></button>'});
- h+='<button class="grande" data-a="nova">'+IC.mais+'NOVA SAÍDA</button>';
+ if(abertas.length)h+='<div class="status pend">'+IC.relogio+'<span><b>Nova saída bloqueada.</b> Complete o retorno '+(abertas.length>1?'dos '+abertas.length+' check-lists em aberto':'do check-list em aberto')+' para liberar.</span></div>';
+ else if(!rasc)h+='<button class="grande" data-a="nova">'+IC.mais+'NOVA SAÍDA</button>';
  h+=pend?'<div class="status pend">'+IC.nuvem+'<span>'+pend+' check-list(s) guardado(s) no celular, ainda não chegaram no escritório. O app envia sozinho.'+(ultimoEnvio&&ultimoEnvio.erro&&ultimoEnvio.erro!=="rede"?'<br><small>Aviso do servidor: '+esc(ultimoEnvio.erro)+'</small>':'')+'<br><button class="link" data-a="enviar">Enviar agora</button></span></div>':'<div class="status ok">'+IC.ok+'<span>Tudo enviado para o escritório.</span></div>';
  if(instalar)h+='<button class="grande verde" data-a="instalar">'+IC.baixar+'Instalar o app neste celular</button>';
  h+='<p style="margin-top:22px"><button class="link" data-a="retorno-outro">Retorno de caminhão que saiu em outro celular</button></p><button class="grande contorno" style="margin-top:18px" data-a="admin">'+IC.predio+'Área do escritório</button>';
@@ -374,6 +380,7 @@ function validarPasso(p){
  return true;
 }
 async function enviarRegistro(){
+ if(R.tipo==="saida"&&saidaTravada())return;
  const P=passos();for(let i=0;i<P.length;i++)if(!validarPasso(P[i])){passo=i;render();return}
  const f=R.frio,reg={tipo:R.tipo,id:R.id,criadoEm:R.criadoEm,enviadoEm:new Date().toISOString(),versao:C.VERSAO,data:R.data,hora:R.hora,motorista:R.motorista,placa:normPlaca(R.placa),km:num(R.km),fotos:R.fotos,avarias:R.avarias.map(a=>({desc:String(a.desc).trim(),foto:a.foto})).concat(R.tipo==="retorno"&&R.anomalia?(R.anomalias||[]).map(a=>({desc:"ANOMALIA NA CARGA: "+String(a.desc).trim(),foto:a.foto,tipo:"anomalia"})):[]),obs:String(R.obs||"").trim(),gps:R.gps||null};
  if(R.tipo==="saida")Object.assign(reg,{ajudante:R.semAjudante?"":R.ajudante.trim(),transporte:R.transporte.trim(),lacre:R.lacre.trim(),clientes:num(R.clientes),peso:R.peso.trim(),itensNok:R.nok,frio:f.usa==="sim"?{temp:temp(f.t,f.neg),exigMin:f.exigMin,exigMax:f.exigMax,aparelho:f.aparelho}:null});
@@ -428,10 +435,10 @@ document.addEventListener("click",async e=>{
    LS.set("kp-mot",{nome:n});tela="inicio";return render()}
   case"trocar":tela="dados";return render();
   case"inicio":tela="inicio";R=null;return render();
-  case"nova":R=novoRegistro("saida");tela="saida";passo=0;salvar(true);return render();
+  case"nova":if(saidaTravada()){tela="inicio";return render()}R=novoRegistro("saida");tela="saida";passo=0;salvar(true);return render();
   case"retorno":{const ab=LS.get("kp-abertas",[]).find(x=>x.id===b.dataset.id);if(!ab)return;R=novoRegistro("retorno",ab);R.frio.exigMin=ab.exigMin??null;R.frio.exigMax=ab.exigMax??null;tela="retorno";passo=0;salvar();return render()}
   case"retorno-outro":R=novoRegistro("retorno",null);tela="retorno";passo=0;salvar();return render();
-  case"continuar":{R=await F.lerRascunho();if(!R){return render()}tela=R.tipo;passo=R._passo||0;return render()}
+  case"continuar":{R=await F.lerRascunho();if(!R){return render()}if(R.tipo==="saida"&&saidaTravada()){R=null;return render()}tela=R.tipo;passo=R._passo||0;return render()}
   case"descartar":await F.apagarRascunho().catch(()=>{});return render();
   case"enviar":return enviarFila(true);
   case"instalar":if(instalar){instalar.prompt();instalar=null;render()}return;
