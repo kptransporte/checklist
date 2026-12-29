@@ -1,5 +1,5 @@
 /**
- * KP CHECKLIST — servidor (Google Apps Script) — versão 2
+ * KP CHECKLIST — servidor (Google Apps Script) — versão 3
  * Recebe os check-lists do app, grava na planilha e guarda as fotos no Drive.
  *
  * ANTES DE USAR: troque a senha do Dev abaixo, salve e rode a função "configurar".
@@ -94,6 +94,9 @@ function doPost(e) {
       case "enviar":
         if (q.codigo !== CODIGO_EMPRESA) return json({ ok: false, erro: "codigo" });
         return json(receber(q.registro));
+      case "situacao":
+        if (q.codigo !== CODIGO_EMPRESA) return json({ ok: false, erro: "codigo" });
+        return json(situacao(q));
       case "login": return json(login(q));
       case "listar": return json(listar(q));
       case "foto": return json(foto(q));
@@ -177,6 +180,85 @@ function salvarFotos(pasta, r, fase) {
   return { ids, av, ass };
 }
 
+/* ---------- trava e validação automática ---------- */
+const VALIDAR_SOZINHO = true;      // false = tudo volta a esperar o Administrativo
+const KM_MAXIMO_DIA = 1000;        // acima disso o escritório confere
+const MINUTOS_MINIMO_ROTA = 20;    // retorno antes disso o escritório confere
+const SEGUNDOS_MINIMO_PREENCHER = 60;
+
+function resumoAberta(sh, n) {
+  const v = sh.getRange(n, 1, 1, COLS.length).getValues()[0], g = k => v[c(k) - 1];
+  let s = {}; try { s = JSON.parse(g("dados_saida") || "{}"); } catch (e) { }
+  return { id: String(g("ID")), placa: String(g("Placa")), motorista: String(g("Motorista")), data: iso(g("Data saída")), hora: horaTxt(g("Hora saída")),
+    km: g("Km saída"), frio: !!s.frio, exigMin: s.frio ? s.frio.exigMin : null, exigMax: s.frio ? s.frio.exigMax : null };
+}
+function linhaAbertaDoMotorista(sh, nome) {
+  const n = sh.getLastRow() - 1, alvo = norm(nome); if (n < 1 || !alvo) return 0;
+  const m = sh.getRange(2, c("Motorista"), n, 1).getValues(), st = sh.getRange(2, c("Situação"), n, 1).getValues();
+  for (let i = n - 1; i >= 0; i--) if (st[i][0] === "Em rota" && norm(m[i][0]) === alvo) return i + 2;
+  return 0;
+}
+// o app pergunta: este motorista ou esta placa tem saída sem retorno? e quais destes ids já foram fechados?
+function situacao(q) {
+  const sh = aba(), r = { ok: true, motorista: null, placa: null, fechados: [] };
+  let n = q.nome ? linhaAbertaDoMotorista(sh, q.nome) : 0; if (n) r.motorista = resumoAberta(sh, n);
+  n = q.placa ? linhaAbertaDaPlaca(sh, placaOk(q.placa)) : 0; if (n) r.placa = resumoAberta(sh, n);
+  (Array.isArray(q.ids) ? q.ids : []).slice(0, 20).forEach(id => {
+    const k = linhaDoId(sh, id);
+    if (!k || sh.getRange(k, c("Situação")).getValue() !== "Em rota") r.fechados.push(String(id));
+  });
+  return r;
+}
+function segundosEntre(a, b) { const x = Date.parse(a), y = Date.parse(b); return isNaN(x) || isNaN(y) ? null : (y - x) / 1000; }
+function avisosDaSaida(sh, r) {
+  const out = [], n = sh.getLastRow() - 1, nome = norm(r.motorista && r.motorista.nome);
+  if (n > 0) {
+    const V = sh.getRange(2, 1, n, c("Km chegada")).getValues();
+    let kmAnt = null, mesmoDia = false, abM = "", abP = false;
+    for (let i = V.length - 1; i >= 0; i--) {
+      const g = k => V[i][c(k) - 1], mesmaPlaca = String(g("Placa")) === r.placa;
+      if (g("Situação") === "Em rota") { if (mesmaPlaca) abP = true; if (nome && norm(g("Motorista")) === nome) abM = String(g("Placa")); }
+      if (mesmaPlaca && iso(g("Data saída")) === r.data) mesmoDia = true;
+      if (mesmaPlaca && kmAnt === null && g("Km chegada") !== "") kmAnt = Number(g("Km chegada"));
+    }
+    if (abM) out.push("Motorista saiu com outro check-list em aberto (placa " + abM + ")");
+    if (abP) out.push("O caminhão ainda tinha uma saída sem retorno");
+    if (mesmoDia) out.push("Segunda saída desta placa no mesmo dia");
+    if (kmAnt !== null && r.km != null) {
+      if (r.km < kmAnt) out.push("Km da saída (" + r.km + ") menor que o da última chegada (" + kmAnt + ")");
+      else if (r.km - kmAnt > 100) out.push("Caminhão rodou " + (r.km - kmAnt) + " km entre a última chegada e esta saída");
+    }
+  }
+  const s = segundosEntre(r.criadoEm, r.enviadoEm);
+  if (s !== null && s >= 0 && s < SEGUNDOS_MINIMO_PREENCHER) out.push("Saída preenchida em só " + Math.round(s) + " segundos");
+  return out;
+}
+// lista o que o escritório precisa conferir; vazia = pode validar sozinho
+function pendencias(saida, r, kmS, motoristaSaida) {
+  const p = (saida.avisos || []).slice(), nok = Object.keys(saida.itensNok || {}), av = r.avarias || [];
+  const ehAn = a => a.tipo === "anomalia" || /^ANOMALIA NA CARGA:/.test(String(a.desc || ""));
+  if (nok.length) p.push("Item com problema na saída: " + nok.join(", "));
+  if ((saida.avariasIds || []).length) p.push("Avaria na saída");
+  if (saida.frio && saida.frio.aparelho === "nok") p.push("Aparelho de frio com problema na saída");
+  if (av.some(a => !ehAn(a))) p.push("Avaria no retorno");
+  if (av.some(ehAn)) p.push("Anomalia na carga");
+  if (r.frio && r.frio.aparelho === "nok") p.push("Aparelho de frio com problema no retorno");
+  if ((saida.frio && saida.frio.fora) || (r.frio && fora(r.frio.temp, r.frio))) p.push("Temperatura fora da faixa");
+  if (r.divergencia && r.divergencia.houve) p.push("Divergência na rota");
+  if (Number(r.clientesRet) > 0) p.push("Voltaram " + r.clientesRet + " entrega(s)");
+  else if (Number(String(r.pesoRet || "0").replace(",", ".")) > 0) p.push("Voltou peso (" + r.pesoRet + " kg)");
+  if (r.km == null || !kmS) p.push("Sem km para conferir");
+  else if (r.km < kmS) p.push("Km da chegada menor que o da saída");
+  else if (r.km === kmS) p.push("Caminhão não rodou nenhum km");
+  else if (r.km - kmS > KM_MAXIMO_DIA) p.push("Rodou " + (r.km - kmS) + " km, acima do normal");
+  if (motoristaSaida && norm(r.motorista && r.motorista.nome) !== norm(motoristaSaida)) p.push("Quem fechou (" + limpo(r.motorista && r.motorista.nome, 40) + ") não é quem saiu");
+  const min = segundosEntre(saida.criadoEm, r.criadoEm);
+  if (min !== null && min < MINUTOS_MINIMO_ROTA * 60) p.push("Retorno aberto só " + Math.max(0, Math.round(min / 60)) + " min depois da saída");
+  const s = segundosEntre(r.criadoEm, r.enviadoEm);
+  if (s !== null && s >= 0 && s < SEGUNDOS_MINIMO_PREENCHER) p.push("Retorno preenchido em só " + Math.round(s) + " segundos");
+  return p;
+}
+
 /* ---------- receber check-list ---------- */
 function receber(r) {
   if (!r || !r.id || (r.tipo !== "saida" && r.tipo !== "retorno")) return { ok: false, erro: "registro" };
@@ -192,7 +274,7 @@ function receber(r) {
       const fr = r.frio, nok = r.itensNok || {};
       const dados = { km: r.km, transporte: r.transporte, lacre: r.lacre, clientes: r.clientes, peso: r.peso, itensNok: nok, obs: r.obs, gps: r.gps,
         frio: fr ? { temp: fr.temp, exigMin: fr.exigMin, exigMax: fr.exigMax, aparelho: fr.aparelho, fora: fora(fr.temp, fr) } : null,
-        fotosIds: f.ids, avariasIds: f.av.map(a => ({ desc: a.desc, foto: a.foto })), pastaId: pasta.getId(), criadoEm: r.criadoEm, versao: r.versao };
+        fotosIds: f.ids, avariasIds: f.av.map(a => ({ desc: a.desc, foto: a.foto })), pastaId: pasta.getId(), criadoEm: r.criadoEm, versao: r.versao, avisos: avisosDaSaida(sh, r) };
       const L = new Array(COLS.length).fill("");
       const put = (k, v) => { L[c(k) - 1] = v; };
       put("ID", r.id); put("Situação", "Em rota"); put("Data saída", dataDe(r.data)); put("Hora saída", txt(r.hora, 5));
@@ -224,11 +306,12 @@ function receber(r) {
   const dv = r.divergencia || {};
   const dados = { km: r.km, clientesRet: r.clientesRet, pesoRet: r.pesoRet, divergencia: { houve: !!dv.houve, desc: limpo(dv.desc, 1000) }, obs: r.obs,
     frio: fr ? { temp: fr.temp, aparelho: fr.aparelho, exigMin: fr.exigMin, exigMax: fr.exigMax, fora: fora(fr.temp, fr) } : null,
-    fotosIds: f.ids, avariasIds: f.av, assinaturaId: f.ass, motorista: r.motorista, criadoEm: r.criadoEm };
+    fotosIds: f.ids, avariasIds: f.av, assinaturaId: f.ass, motorista: r.motorista, criadoEm: r.criadoEm, anomalia: !!r.anomalia };
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     if (!n) n = linhaDoId(sh, r.id) || linhaAbertaDaPlaca(sh, r.placa);
     if (n && sh.getRange(n, c("Data retorno")).getValue()) return { ok: true, repetido: true };
+    const semSaida = !n;
     if (!n) {
       const L = new Array(COLS.length).fill("");
       L[c("ID") - 1] = r.id; L[c("Situação") - 1] = "Retorno sem saída"; L[c("Placa") - 1] = r.placa;
@@ -237,6 +320,8 @@ function receber(r) {
       sh.appendRow(L); n = sh.getLastRow(); fixarTexto(sh, n, L);
     } else sh.getRange(n, c("Situação")).setValue("Aguardando validação");
     const kmS = Number(sh.getRange(n, c("Km saída")).getValue());
+    if (!semSaida) { try { saida = JSON.parse(sh.getRange(n, c("dados_saida")).getValue() || "{}"); } catch (e) { } }
+    dados.pendencias = semSaida ? ["Retorno sem check-list de saída"] : pendencias(saida, r, kmS, sh.getRange(n, c("Motorista")).getValue());
     const vals = {
       "Data retorno": dataDe(r.data), "Hora retorno": "'" + String(r.hora || "").slice(0, 5), "Km chegada": numero(r.km),
       "Km rodado": (r.km != null && kmS && r.km >= kmS) ? r.km - kmS : "", "Entregas que voltaram": numero(r.clientesRet), "Peso que voltou": txt(r.pesoRet, 20),
@@ -246,6 +331,7 @@ function receber(r) {
       "Anomalias na carga": txt(f.av.filter(a => a.tipo).map((a, i) => (i + 1) + ". " + a.desc.replace(/^ANOMALIA NA CARGA:\s*/, "")).join("; "), 2000), "Obs. retorno": txt(r.obs, 2000),
       "dados_retorno": JSON.stringify(dados)
     };
+    if (VALIDAR_SOZINHO && !dados.pendencias.length) Object.assign(vals, { "Situação": "Validado", "Validado por": "Automático", "Validado em": new Date(), "Comentário validação": "Sem pendências" });
     Object.keys(vals).forEach(k => sh.getRange(n, c(k)).setValue(vals[k]));
   } finally { lock.releaseLock(); }
   return { ok: true };

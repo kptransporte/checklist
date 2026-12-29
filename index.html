@@ -238,6 +238,22 @@ async function processarFoto(file,legenda){
 }
 const src=b64=>"data:image/jpeg;base64,"+b64;
 
+/* ================= conferência com o escritório (só com internet) ================= */
+let achado=null,placaLiberada="";
+async function perguntar(dados){
+ if(!C.API_URL||!navigator.onLine)return null;
+ try{const r=await Promise.race([fetch(C.API_URL,{method:"POST",body:JSON.stringify(Object.assign({acao:"situacao",codigo:C.CODIGO},dados))}),new Promise((_,no)=>setTimeout(()=>no(new Error("tempo")),7000))]);const j=await r.json();return j.ok?j:null}catch(e){return null}
+}
+// retorno já feito neste celular, mas ainda na fila, não conta como aberto
+async function jaFechadoAqui(x){return(await F.lista().catch(()=>[])).some(f=>f.dados.tipo==="retorno"&&(f.dados.id===x.id||f.dados.placa===x.placa))}
+// tira do celular o que o escritório já fechou ou apagou
+async function conferirAbertas(){
+ const ab=LS.get("kp-abertas",[]);if(!ab.length)return;
+ const fila=(await F.lista().catch(()=>[])).map(f=>f.dados.id),ids=ab.map(a=>a.id).filter(i=>!fila.includes(i));if(!ids.length)return;
+ const j=await perguntar({ids});if(!j||!j.fechados.length)return;
+ LS.set("kp-abertas",LS.get("kp-abertas",[]).filter(a=>!j.fechados.includes(a.id)));
+ if(tela==="inicio")render();
+}
 /* ================= telas do motorista ================= */
 // trava: só abre saída nova depois de completar o retorno de todas as anteriores
 function saidaTravada(){
@@ -267,6 +283,7 @@ async function telaInicio(){
  if(tela!=="inicio")return;
  let h='<div class="capa" style="min-height:190px;padding-bottom:14px"><img src="logo.jpg" alt="KP Transportes" style="width:96px;height:96px"></div><div class="card heroi"><div class="avatar">'+esc(iniciais(m.nome))+'</div><div style="flex:1"><span class="mut">Motorista</span><div style="font-size:22px;font-weight:800;line-height:1.2">'+esc(m.nome)+'</div></div></div><p style="margin:-4px 0 0;text-align:right"><button class="link" data-a="trocar">Não é você? Trocar</button></p>';
  if(!C.API_URL)h+='<div class="status erro">App em configuração. Os check-lists ficam guardados no celular até o administrativo terminar a configuração.</div>';
+ if(achado)h+='<div class="card" style="border-color:var(--amar)"><b>Tem um check-list em aberto no seu nome</b><p>Placa <b>'+esc(achado.placa)+'</b>, saiu em '+esc(br(achado.data))+' às '+esc(achado.hora)+'. Complete o retorno antes de sair de novo.</p><button class="grande" data-a="achado-sim">É meu, vou completar</button><button class="link" data-a="achado-nao">Não é meu</button></div>';
  if(rasc)h+='<div class="card"><b>Você tem um check-list começado</b><p class="mut">'+(rasc.tipo==="saida"?"Saída":"Retorno")+(rasc.placa?" · "+esc(rasc.placa):"")+'</p><button class="grande" data-a="continuar">Continuar de onde parou</button><button class="link" data-a="descartar">Descartar e começar outro</button></div>';
  abertas.forEach(a=>{h+='<button class="retorno" data-a="retorno" data-id="'+esc(a.id)+'">'+IC.caminhao+'<span style="flex:1"><span>Check-list em aberto · completar retorno</span><b>'+esc(a.placa)+'</b><span>Saiu em '+esc(br(a.data))+' às '+esc(a.hora)+'</span></span></button>'});
  if(abertas.length)h+='<div class="status pend">'+IC.relogio+'<span><b>Nova saída bloqueada.</b> Complete o retorno '+(abertas.length>1?'dos '+abertas.length+' check-lists em aberto':'do check-list em aberto')+' para liberar.</span></div>';
@@ -275,6 +292,7 @@ async function telaInicio(){
  if(instalar)h+='<button class="grande verde" data-a="instalar">'+IC.baixar+'Instalar o app neste celular</button>';
  h+='<p style="margin-top:22px"><button class="link" data-a="retorno-outro">Retorno de caminhão que saiu em outro celular</button></p><button class="grande contorno" style="margin-top:18px" data-a="admin">'+IC.predio+'Área do escritório</button>';
  $("#app").innerHTML=h;
+ if(abertas.length)conferirAbertas();
 }
 function telaDados(){
  const m=motorista()||{nome:""};
@@ -435,7 +453,12 @@ document.addEventListener("click",async e=>{
    LS.set("kp-mot",{nome:n});tela="inicio";return render()}
   case"trocar":tela="dados";return render();
   case"inicio":tela="inicio";R=null;return render();
-  case"nova":if(saidaTravada()){tela="inicio";return render()}R=novoRegistro("saida");tela="saida";passo=0;salvar(true);return render();
+  case"achado-sim":{const ab=LS.get("kp-abertas",[]);if(achado&&!ab.some(x=>x.id===achado.id))ab.push(achado);LS.set("kp-abertas",ab);achado=null;return render()}
+  case"achado-nao":achado=null;tela="dados";render();toast("Coloque também o sobrenome, para não confundir com outro motorista");return;
+  case"nova":if(saidaTravada()){tela="inicio";return render()}
+   {b.disabled=true;const j=await perguntar({nome:motorista().nome});if(tela!=="inicio")return;b.disabled=false;
+    if(j&&j.motorista&&!(await jaFechadoAqui(j.motorista))){achado=j.motorista;return render()}}
+   achado=null;placaLiberada="";R=novoRegistro("saida");tela="saida";passo=0;salvar(true);return render();
   case"retorno":{const ab=LS.get("kp-abertas",[]).find(x=>x.id===b.dataset.id);if(!ab)return;R=novoRegistro("retorno",ab);R.frio.exigMin=ab.exigMin??null;R.frio.exigMax=ab.exigMax??null;tela="retorno";passo=0;salvar();return render()}
   case"retorno-outro":R=novoRegistro("retorno",null);tela="retorno";passo=0;salvar();return render();
   case"continuar":{R=await F.lerRascunho();if(!R){return render()}if(R.tipo==="saida"&&saidaTravada()){R=null;return render()}tela=R.tipo;passo=R._passo||0;return render()}
@@ -446,7 +469,12 @@ document.addEventListener("click",async e=>{
   case"modo-mot":LS.set("kp-modo","motorista");tela="inicio";return render();
   case"modo-esc":LS.set("kp-modo","escritorio");tela="adm";return render();
   case"voltar":if(passo===0){if(R&&R.tipo)toast("Guardado. Toque em \"Continuar de onde parou\" para voltar.");tela="inicio";return render()}passo--;R._passo=passo;salvar();return render();
-  case"proximo":{const p=passos()[passo];if(!validarPasso(p))return;passo++;R._passo=passo;salvar(true);return render()}
+  case"proximo":{const p=passos()[passo];if(!validarPasso(p))return;
+   if(p==="caminhao"&&R.tipo==="saida"&&placaLiberada!==normPlaca(R.placa)){
+    const pl=normPlaca(R.placa),r0=R;b.disabled=true;const j=await perguntar({placa:pl});b.disabled=false;if(R!==r0||passos()[passo]!==p)return;
+    if(j&&j.placa&&!(await jaFechadoAqui(j.placa))&&!confirm("A placa "+pl+" ainda está em aberto com "+j.placa.motorista+" (saiu em "+br(j.placa.data)+"). O retorno não foi feito.\n\nA placa está certa e você quer sair mesmo assim? O escritório será avisado."))return;
+    placaLiberada=pl}
+   passo++;R._passo=passo;salvar(true);return render()}
   case"enviar-reg":return enviarRegistro();
   case"sem-ajudante":R.semAjudante=true;R.ajudante="";salvar();return render();
   case"com-ajudante":R.semAjudante=false;salvar();return render();
@@ -504,6 +532,8 @@ async function admCarregar(silencioso){
  if(tela==="adm"&&admAba==="lista")admLista();
 }
 const situ=l=>({"Em rota":"t-rota","Aguardando validação":"t-aguard","Validado":"t-val","Reprovado":"t-rep"})[l.situacao]||"t-sem";
+const pendDe=l=>(l.retorno&&l.retorno.pendencias)||(l.saida&&l.saida.avisos)||[];
+const atrasado=l=>l.situacao==="Em rota"&&l.dataSaida&&l.dataSaida<hoje();
 const temProblema=l=>!!((l.retorno&&l.retorno.divergencia&&l.retorno.divergencia.houve)||(l.saida&&(Object.keys(l.saida.itensNok||{}).length||(l.saida.avariasIds||[]).length||(l.saida.frio&&l.saida.frio.aparelho==="nok")))||(l.retorno&&((l.retorno.avariasIds||[]).length||(l.retorno.frio&&l.retorno.frio.aparelho==="nok"))));
 function admFiltrados(){const q=filtroAdm.q.trim().toLowerCase();return(admDados.linhas||[]).filter(l=>{if(filtroAdm.st==="prob"){if(!temProblema(l))return false}else if(filtroAdm.st&&l.situacao!==filtroAdm.st)return false;if(q&&![l.placa,l.motorista,l.cpf,l.ajudante].join(" ").toLowerCase().includes(q))return false;return true})}
 function admLista(){
@@ -518,7 +548,7 @@ function admLista(){
 }
 function admListaItens(){
  const L=admFiltrados(),e=$("#lista-adm");if(!e)return;
- e.innerHTML=L.length?L.slice(0,400).map(l=>{const pr=temProblema(l);return'<button class="linhaadm'+(pr?" v":"")+'" data-x="abrir" data-id="'+esc(l.id)+'"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>'+esc(l.placa)+'</b><span class="tag '+situ(l)+'">'+esc(l.situacao)+'</span></div><div style="font-weight:700;margin-top:4px">'+esc(l.motorista)+'</div><div class="mut">'+(l.ajudante?"Ajudante: "+esc(l.ajudante)+" · ":"")+esc(br(l.dataSaida))+' '+esc(l.horaSaida||"")+(l.horaRetorno?" → "+esc(l.horaRetorno):"")+(l.kmRodado!==""&&l.kmRodado!=null?" · "+esc(l.kmRodado)+" km":"")+'</div>'+(pr?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Tem problema para conferir</div>':'')+'</button>'}).join(''):'<p class="mut">Nenhum check-list encontrado.</p>';
+ e.innerHTML=L.length?L.slice(0,400).map(l=>{const pr=temProblema(l);return'<button class="linhaadm'+(pr?" v":"")+'" data-x="abrir" data-id="'+esc(l.id)+'"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>'+esc(l.placa)+'</b><span class="tag '+situ(l)+'">'+esc(l.situacao)+'</span></div><div style="font-weight:700;margin-top:4px">'+esc(l.motorista)+'</div><div class="mut">'+(l.ajudante?"Ajudante: "+esc(l.ajudante)+" · ":"")+esc(br(l.dataSaida))+' '+esc(l.horaSaida||"")+(l.horaRetorno?" → "+esc(l.horaRetorno):"")+(l.kmRodado!==""&&l.kmRodado!=null?" · "+esc(l.kmRodado)+" km":"")+'</div>'+(atrasado(l)?'<div style="color:var(--amar);font-weight:800;margin-top:4px;font-size:15px">Sem retorno desde '+esc(br(l.dataSaida))+'</div>':'')+(l.situacao!=="Validado"&&l.situacao!=="Reprovado"&&pendDe(l).length?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Conferir: '+esc(pendDe(l).join("; "))+'</div>':pr?'<div style="color:var(--verm);font-weight:800;margin-top:4px;font-size:15px">Tem problema para conferir</div>':'')+'</button>'}).join(''):'<p class="mut">Nenhum check-list encontrado.</p>';
 }
 document.addEventListener("input",e=>{if(e.target.id==="fa-q"){filtroAdm.q=e.target.value;admListaItens()}});
 document.addEventListener("change",e=>{const t=e.target;if(t.id==="fa-st"){filtroAdm.st=t.value;admListaItens()}else if(t.id==="fa-de"||t.id==="fa-ate"){filtroAdm[t.id==="fa-de"?"de":"ate"]=t.value;admDados=null;admCarregar()}else if(t.dataset.perfil){admSalvarUsu({id:t.dataset.perfil,perfil:t.value},t)}});
@@ -538,6 +568,7 @@ function admDetalhe(){
   h+='<div class="card'+(an.length?'" style="border-color:var(--verm)':'')+'"><h2 style="margin-top:0">Anomalias na carga</h2>'+(an.length?'<p style="color:var(--verm);font-weight:800">'+an.length+' registro(s) com foto</p><div class="galeria">'+an.map((a,i)=>'<figure><img data-fid="'+esc(a.foto)+'" alt="Anomalia '+(i+1)+'"><figcaption>'+esc(semPref(a.desc))+'</figcaption></figure>').join('')+'</div>':'<p class="mut">'+(r.anomalia===false?"Motorista informou que não teve anomalia.":"Nenhuma anomalia registrada.")+'</p>')+'</div>'}
  else h+='<div class="card"><div class="status pend" style="margin:0">'+IC.relogio+'<span>Caminhão ainda não voltou: o retorno não foi registrado.</span></div></div>';
  h+='<div class="card inteiro">';
+ if(pendDe(l).length)h+='<div class="alerta" style="margin:0 0 12px">O que conferir:<ul style="margin:6px 0 0;padding-left:20px">'+pendDe(l).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>';
  if(v.situacao)h+='<p><span class="tag '+(v.situacao==="Validado"?"t-val":"t-rep")+'">'+esc(v.situacao)+'</span> por <b>'+esc(v.por)+'</b> em '+esc(v.em)+'</p>'+(v.comentario?'<p>'+esc(v.comentario)+'</p>':'');
  if(pode.validar())h+='<h2 style="margin-top:'+(v.situacao?"14px":"0")+'">'+(v.situacao?"Alterar validação":"Validar check-list")+'</h2><textarea id="adm-com" placeholder="Comentário (obrigatório para reprovar)"></textarea><div class="duo" style="margin-top:10px"><button class="on verde" data-x="validar" data-v="Validado">Validar</button><button class="on vermelho" data-x="validar" data-v="Reprovado">Reprovar</button></div>';
  else if(!v.situacao)h+='<p class="mut">Aguardando o Administrativo validar.</p>';

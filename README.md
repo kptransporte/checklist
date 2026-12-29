@@ -10,6 +10,12 @@ Check-list de rota da frota da **KP Transportes Ltda.** App leve para celular An
   - Todo login, validação, exclusão e mudança de usuário fica na aba "Registro de acessos".
   - **Baixar Excel:** qualquer pessoa do escritório baixa um .xlsx (abas Check-lists, Ocorrências e Por caminhão) direto pelo app, só com o login dela. O arquivo é montado no próprio aparelho, sem pedir conta Google, e respeita os filtros da tela.
 
+## Trava e validação automática
+- O motorista só abre saída nova depois de completar o retorno anterior. Com internet, o app também procura no servidor pelo nome.
+- Se a placa ainda estiver aberta com outro motorista, o app avisa e o escritório vê.
+- Check-list sem pendência é validado sozinho ("Automático"). Com pendência, fica "Aguardando validação" com o motivo.
+- Limites no começo da parte "trava e validação automática" de `servidor/Code.gs`.
+
 ## Como funciona
 
 ```
