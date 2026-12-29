@@ -1,5 +1,5 @@
 /**
- * KP CHECKLIST — servidor (Google Apps Script) — versão 3
+ * KP CHECKLIST — servidor (Google Apps Script) — versão 4
  * Recebe os check-lists do app, grava na planilha e guarda as fotos no Drive.
  *
  * ANTES DE USAR: troque a senha do Dev abaixo, salve e rode a função "configurar".
